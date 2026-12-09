@@ -18,7 +18,7 @@ end
 
 -- 3. Fetch and compile your UI code directly from the internet
 -- (Replace the link below with your raw Pastebin or GitHub Gist link)
-local RAW_SCRIPT_URL = "https://github.com/pryence/7sins-loader/blob/main/Dishcovery.luau"
+local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/pryence/7sins-loader/refs/heads/main/Loader"
 
 local success, scriptBody = pcall(game.HttpGet, game, RAW_SCRIPT_URL)
 if success and scriptBody then
