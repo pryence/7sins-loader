@@ -1,5 +1,5 @@
 -- [[ 7SINS MASTER LOADER ]]
-local TARGET_GAME_ID = 131209837933111
+local TARGET_GAME_ID = 10161515018
 
 -- 1. Ensure game replication is completely ready on your computer
 if not game:IsLoaded() then 
