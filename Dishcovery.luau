@@ -9,9 +9,56 @@ local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
-local HttpService = game:GetService("HttpService")
 
 local Player = Players.LocalPlayer
+
+--==================================================
+-- 7SINS FILESYSTEM INITIALIZATION
+-- Creates the user's folders without touching existing files.
+--==================================================
+
+local HUB_ROOT = "7sinsHub"
+local HUB_FOLDERS = {
+    HUB_ROOT,
+    HUB_ROOT .. "/configs",
+    HUB_ROOT .. "/ui",
+    HUB_ROOT .. "/bin",
+}
+
+local function initializeHubFolders()
+    -- These functions are provided by supported executor environments.
+    -- If unavailable, the hub continues running without filesystem features.
+    if type(makefolder) ~= "function" or type(isfolder) ~= "function" then
+        warn("[7sins] Filesystem folder functions unavailable; skipping folder setup.")
+        return false
+    end
+
+    for _, folderPath in ipairs(HUB_FOLDERS) do
+        local checkOK, alreadyExists = pcall(isfolder, folderPath)
+        if not checkOK then
+            warn("[7sins] Could not check folder: " .. folderPath)
+            return false
+        end
+
+        if not alreadyExists then
+            local createOK, createError = pcall(makefolder, folderPath)
+            if not createOK then
+                -- Another running copy may have created it between the check
+                -- and creation, so verify once before treating it as a failure.
+                local verifyOK, nowExists = pcall(isfolder, folderPath)
+                if not verifyOK or not nowExists then
+                    warn("[7sins] Could not create folder " .. folderPath .. ": " .. tostring(createError))
+                    return false
+                end
+            end
+        end
+    end
+
+    print("[7sins] Filesystem folders ready: " .. HUB_ROOT .. "/configs, /ui, /bin")
+    return true
+end
+
+local HubFoldersReady = initializeHubFolders()
 
 local function safeRequire(moduleName)
     local mod = ReplicatedStorage:FindFirstChild("Modules")
@@ -41,7 +88,6 @@ print("[7sins] Simmer: " .. tostring(Simmer ~= nil))
 print("[7sins] RollClient: " .. tostring(RollClient ~= nil))
 
 local Closed = false
-local configUiSync = {}
 local AutoCookEnabled = false
 local lastSpiceStep, lastSpiceAt
 local Status
@@ -464,18 +510,13 @@ local function addAutoCookCard()
     corner(toggle, 3)
     stroke(toggle, colors.border, 1)
 
-    configUiSync.AutoCook = function()
-        if not toggle.Parent then return end
-        toggle.Text = AutoCookEnabled and "ON" or "OFF"
-        toggle.BackgroundColor3 = AutoCookEnabled and colors.topSelected or colors.selected
-        setStatus(AutoCookEnabled and "Enabled" or "Paused")
-    end
-
     toggle.Activated:Connect(function()
         if Closed then return end
         AutoCookEnabled = not AutoCookEnabled
 
-        configUiSync.AutoCook()
+        toggle.Text = AutoCookEnabled and "ON" or "OFF"
+        toggle.BackgroundColor3 = AutoCookEnabled and colors.topSelected or colors.selected
+        setStatus(AutoCookEnabled and "Enabled" or "Paused")
 
         if not AutoCookEnabled then
             lastSpiceStep = nil
@@ -790,23 +831,6 @@ local function addAutoRollCard()
         end
     end)
 
-    configUiSync.AutoRoll = function()
-        if not card.Parent then return end
-        setSpeed(RollSpeed)
-        setCheck(RollControlsEnabled)
-        setExpanded(RollControlsEnabled)
-        if type(RollAutoSettings) == "table" then
-            if RollControlsEnabled then
-                RollAutoSettings.QuickSpin = RollSpeed
-                RollAutoSettings.ShowFrom = RollRarity
-            else
-                RollAutoSettings.QuickSpin = OriginalRollSpeed
-                RollAutoSettings.ShowFrom = OriginalShowFrom
-            end
-        end
-        rarityButton.Text = tostring(RollRarity) .. "  ▾"
-    end
-
     setSpeed(RollSpeed)
     setCheck(RollControlsEnabled)
     if RollControlsEnabled then
@@ -1049,20 +1073,10 @@ local function setFlyEnabled(value)
     if FlyEnabled == value then return end
 
     if value then
-        -- Keep the requested state enabled even if the character is still
-        -- spawning. CharacterAdded will retry once the character is ready.
-        FlyEnabled = true
-        if not startFly() then
-            task.spawn(function()
-                local deadline = os.clock() + 10
-                while FlyEnabled and not Closed and os.clock() < deadline do
-                    if getCharacterRoot() and getCharacterHumanoid() then
-                        startFly()
-                        return
-                    end
-                    task.wait(0.15)
-                end
-            end)
+        if startFly() then
+            FlyEnabled = true
+        else
+            FlyEnabled = false
         end
     else
         stopFly()
@@ -1305,7 +1319,6 @@ local function addCharacterFeatureCard(name, titleText, subtitle, defaultValue, 
     characterFeatureCards[name] = {
         card = card,
         setEnabled = setEnabled,
-        setValue = setValue,
         setBindText = function(value)
             if bindButton and bindButton.Parent then
                 bindButton.Text = value
@@ -1500,19 +1513,15 @@ local function addPresentCollectorCard()
     corner(toggle, 3)
     stroke(toggle, colors.border, 1)
 
-    configUiSync.PresentCollector = function()
-        if not toggle.Parent then return end
-        toggle.Text = PresentCollectorEnabled and "ON" or "OFF"
-        toggle.BackgroundColor3 = PresentCollectorEnabled
-            and colors.topSelected or colors.selected
-        updatePresentCollectorUI()
-    end
-
     toggle.Activated:Connect(function()
         if Closed then return end
 
         PresentCollectorEnabled = not PresentCollectorEnabled
-        configUiSync.PresentCollector()
+        toggle.Text = PresentCollectorEnabled and "ON" or "OFF"
+        toggle.BackgroundColor3 = PresentCollectorEnabled
+            and colors.topSelected or colors.selected
+
+        updatePresentCollectorUI()
     end)
 end
 
@@ -1556,17 +1565,12 @@ local function addFairyAutoCard()
     corner(toggle, 3)
     stroke(toggle, colors.border, 1)
 
-    configUiSync.FairyAutoCollect = function()
-        if not toggle.Parent then return end
-        toggle.Text = FairyAutoEnabled and "ON" or "OFF"
-        toggle.BackgroundColor3 = FairyAutoEnabled and colors.topSelected or colors.selected
-        updateFairyAutoStatus(FairyAutoEnabled and "Searching for wild fairies..." or "Paused")
-    end
-
     toggle.Activated:Connect(function()
         if Closed then return end
         FairyAutoEnabled = not FairyAutoEnabled
-        configUiSync.FairyAutoCollect()
+        toggle.Text = FairyAutoEnabled and "ON" or "OFF"
+        toggle.BackgroundColor3 = FairyAutoEnabled and colors.topSelected or colors.selected
+        updateFairyAutoStatus(FairyAutoEnabled and "Searching for wild fairies..." or "Paused")
     end)
 end
 
@@ -1770,408 +1774,11 @@ task.spawn(function()
     end
 end)
 
-local render -- Forward declaration used by config load callbacks.
-
---==================================================
--- CONFIG MANAGER
--- User configs are stored locally on each user's executor.
---==================================================
-
-local CONFIG_ROOT = "7sinsHub"
-local CONFIG_FOLDER = CONFIG_ROOT .. "/configs"
-local GUI_FOLDER = CONFIG_ROOT .. "/gui"
-local THEME_FOLDER = GUI_FOLDER .. "/themes"
-local DATA_FOLDER = CONFIG_ROOT .. "/data"
-local selectedConfigName = nil
-
-local function fsFunction(name)
-    local env = (type(getgenv) == "function" and getgenv()) or _G
-    local fn = env and env[name]
-    if type(fn) ~= "function" and type(getfenv) == "function" then
-        local ok, value = pcall(function() return getfenv()[name] end)
-        if ok then fn = value end
-    end
-    if type(fn) ~= "function" then fn = _G[name] end
-    return fn
-end
-
-local function ensureConfigFolders()
-    local makefolderFn = fsFunction("makefolder")
-    local isfolderFn = fsFunction("isfolder")
-    if not makefolderFn or not isfolderFn then
-        return false, "Executor filesystem is unavailable."
-    end
-    local ok, err = pcall(function()
-        if not isfolderFn(CONFIG_ROOT) then makefolderFn(CONFIG_ROOT) end
-        if not isfolderFn(CONFIG_FOLDER) then makefolderFn(CONFIG_FOLDER) end
-        if not isfolderFn(GUI_FOLDER) then makefolderFn(GUI_FOLDER) end
-        if not isfolderFn(THEME_FOLDER) then makefolderFn(THEME_FOLDER) end
-        if not isfolderFn(DATA_FOLDER) then makefolderFn(DATA_FOLDER) end
-    end)
-    if not ok then return false, tostring(err) end
-    return true
-end
-
-local function cleanConfigName(name)
-    name = tostring(name or "")
-    name = name:gsub("%.", ""):gsub("[/\\]", ""):gsub("[^%w _%-]", "")
-    name = name:gsub("^%s+", ""):gsub("%s+$", "")
-    if #name > 32 then name = name:sub(1, 32) end
-    return name
-end
-
-local function configPath(name)
-    return CONFIG_FOLDER .. "/" .. name .. ".json"
-end
-
-local function captureConfig()
-    local binds = {}
-    for feature, keyCode in pairs(CharacterBinds) do
-        if typeof(keyCode) == "EnumItem" then binds[feature] = keyCode.Name end
-    end
-
-    return {
-        version = 1,
-        autoCook = AutoCookEnabled,
-        autoRoll = RollControlsEnabled,
-        rollSpeed = RollSpeed,
-        rollRarity = RollRarity,
-        presentCollector = PresentCollectorEnabled,
-        fairyAutoCollect = FairyAutoEnabled,
-        flyEnabled = FlyEnabled,
-        noclipEnabled = NoclipEnabled,
-        walkSpeedEnabled = SpeedEnabled,
-        flySpeed = FlySpeed,
-        noclipSpeed = NoclipSpeed,
-        characterWalkSpeed = CharacterWalkSpeed,
-        characterBinds = binds
-    }
-end
-
-local function listConfigs()
-    local ready, err = ensureConfigFolders()
-    if not ready then return nil, err end
-    local listFn = fsFunction("listfiles")
-    if not listFn then return nil, "Your executor doesn't support listfiles." end
-    local ok, files = pcall(listFn, CONFIG_FOLDER)
-    if not ok or type(files) ~= "table" then
-        return nil, "Couldn't read the config folder."
-    end
-
-    local names, seen = {}, {}
-    for _, filePath in ipairs(files) do
-        local filename = tostring(filePath):match("([^/\\]+)%.json$")
-        if filename then
-            local cleaned = cleanConfigName(filename)
-            if cleaned ~= "" and not seen[cleaned] then
-                seen[cleaned] = true
-                table.insert(names, cleaned)
-            end
-        end
-    end
-    table.sort(names, function(a, b) return string.lower(a) < string.lower(b) end)
-    return names
-end
-
-local function saveConfig(name)
-    name = cleanConfigName(name)
-    if name == "" then return false, "Enter a config name first." end
-    local ready, err = ensureConfigFolders()
-    if not ready then return false, err end
-    local writeFn = fsFunction("writefile")
-    if not writeFn then return false, "Your executor doesn't support writefile." end
-    local ok, encoded = pcall(HttpService.JSONEncode, HttpService, captureConfig())
-    if not ok then return false, "Couldn't encode config: " .. tostring(encoded) end
-    local wrote, writeErr = pcall(writeFn, configPath(name), encoded)
-    if not wrote then return false, "Couldn't save config: " .. tostring(writeErr) end
-    selectedConfigName = name
-    return true, "Saved " .. name
-end
-
-local function applyConfig(data)
-    if type(data) ~= "table" or tonumber(data.version) ~= 1 then
-        return false, "This config is invalid or unsupported."
-    end
-
-    AutoCookEnabled = data.autoCook == true
-    RollControlsEnabled = data.autoRoll == true
-    RollSpeed = math.clamp(tonumber(data.rollSpeed) or RollSpeed, 0, 10)
-    local rarity = tostring(data.rollRarity or RollRarity)
-    local validRarity = false
-    for _, option in ipairs(Rarities) do
-        if option == rarity then validRarity = true break end
-    end
-    if validRarity then RollRarity = rarity end
-
-    PresentCollectorEnabled = data.presentCollector == true
-    FairyAutoEnabled = data.fairyAutoCollect == true
-
-    FlySpeed = math.clamp(tonumber(data.flySpeed) or FlySpeed, 1, 100)
-    NoclipSpeed = math.clamp(tonumber(data.noclipSpeed) or NoclipSpeed, 1, 100)
-    CharacterWalkSpeed = math.clamp(tonumber(data.characterWalkSpeed) or CharacterWalkSpeed, 1, 100)
-
-    table.clear(CharacterBinds)
-    if type(data.characterBinds) == "table" then
-        for feature, keyName in pairs(data.characterBinds) do
-            if feature == "Fly" or feature == "Noclip" or feature == "Speed" then
-                if type(keyName) == "string" then
-                    local keyCode = Enum.KeyCode[keyName]
-                    if keyCode then CharacterBinds[feature] = keyCode end
-                end
-            end
-        end
-    end
-
-    -- Apply runtime states after values have been restored.
-    setCharacterFeatureEnabled("Fly", data.flyEnabled == true)
-    setCharacterFeatureEnabled("Noclip", data.noclipEnabled == true)
-    setCharacterFeatureEnabled("Speed", data.walkSpeedEnabled == true)
-
-    -- Re-apply movement values even when a feature was already enabled and
-    -- its enabled state therefore did not change during this load.
-    if NoclipEnabled or SpeedEnabled then
-        pcall(applyCharacterMovement)
-    end
-
-    -- Refresh any controls that are currently mounted. Controls on other tabs
-    -- are rebuilt from these saved values when the user opens that tab.
-    for featureName, cardData in pairs(characterFeatureCards) do
-        if cardData and cardData.card and cardData.card.Parent then
-            local value = featureName == "Fly" and FlySpeed
-                or featureName == "Noclip" and NoclipSpeed
-                or featureName == "Speed" and CharacterWalkSpeed
-            if value and cardData.setValue then cardData.setValue(value) end
-            local keyCode = CharacterBinds[featureName]
-            if cardData.setBindText then
-                cardData.setBindText(keyCode and keyCode.Name or "Unbound")
-            end
-        end
-    end
-
-    for _, sync in pairs(configUiSync) do
-        if type(sync) == "function" then
-            pcall(sync)
-        end
-    end
-
-    if type(RollAutoSettings) == "table" then
-        if RollControlsEnabled then
-            RollAutoSettings.QuickSpin = RollSpeed
-            RollAutoSettings.ShowFrom = RollRarity
-        else
-            RollAutoSettings.QuickSpin = OriginalRollSpeed
-            RollAutoSettings.ShowFrom = OriginalShowFrom
-        end
-    end
-
-    lastSpiceStep = nil
-    lastSpiceAt = nil
-    return true
-end
-
-local function loadConfig(name)
-    name = cleanConfigName(name)
-    if name == "" then return false, "Select a config first." end
-    local ready, err = ensureConfigFolders()
-    if not ready then return false, err end
-    local isfileFn, readFn = fsFunction("isfile"), fsFunction("readfile")
-    if not isfileFn or not readFn or not isfileFn(configPath(name)) then
-        return false, "Config not found: " .. name
-    end
-    local ok, raw = pcall(readFn, configPath(name))
-    if not ok then return false, "Couldn't read config: " .. tostring(raw) end
-    local decodedOk, data = pcall(HttpService.JSONDecode, HttpService, raw)
-    if not decodedOk then return false, "Config JSON is damaged." end
-    local applied, message = applyConfig(data)
-    if applied then selectedConfigName = name end
-    return applied, applied and ("Loaded " .. name) or message
-end
-
-local function deleteConfig(name)
-    name = cleanConfigName(name)
-    if name == "" then return false, "Select a config first." end
-    local isfileFn, deleteFn = fsFunction("isfile"), fsFunction("delfile")
-    if not deleteFn then return false, "Your executor doesn't support deleting files (delfile)." end
-    if not isfileFn or not isfileFn(configPath(name)) then
-        return false, "Config not found: " .. name
-    end
-    local ok, err = pcall(deleteFn, configPath(name))
-    if not ok then return false, "Couldn't delete config: " .. tostring(err) end
-    if selectedConfigName == name then selectedConfigName = nil end
-    return true, "Deleted " .. name
-end
-
-local function addConfigTab()
-    local editor = makeCard("ConfigEditor", 125)
-    makeCardTitle(editor, "CONFIG MANAGER", "Save and switch between your own settings profiles")
-
-    local nameBox = create("TextBox", {
-        Position = UDim2.fromOffset(9, 47),
-        Size = UDim2.new(1, -112, 0, 27),
-        BackgroundColor3 = colors.selected,
-        BorderSizePixel = 0,
-        Text = selectedConfigName or "",
-        PlaceholderText = "Config name...",
-        TextColor3 = colors.text,
-        PlaceholderColor3 = colors.muted,
-        TextSize = 11,
-        Font = Enum.Font.Gotham,
-        ClearTextOnFocus = false
-    }, editor)
-    corner(nameBox, 3)
-    stroke(nameBox, colors.border2, 1)
-
-    local saveButton = create("TextButton", {
-        Position = UDim2.new(1, -94, 0, 47),
-        Size = UDim2.fromOffset(85, 27),
-        BackgroundColor3 = colors.topSelected,
-        BorderSizePixel = 0,
-        Text = "SAVE CONFIG",
-        TextColor3 = colors.text,
-        TextSize = 10,
-        Font = Enum.Font.GothamBold,
-        AutoButtonColor = false
-    }, editor)
-    corner(saveButton, 3)
-    stroke(saveButton, colors.border, 1)
-
-    local status = create("TextLabel", {
-        Position = UDim2.fromOffset(9, 80),
-        Size = UDim2.new(1, -18, 0, 16),
-        BackgroundTransparency = 1,
-        Text = "Configs are stored locally in 7sinsHub/configs.",
-        TextColor3 = colors.muted,
-        TextSize = 10,
-        Font = Enum.Font.Gotham,
-        TextXAlignment = Enum.TextXAlignment.Left
-    }, editor)
-
-    local listCard = makeCard("ConfigList", 40)
-    makeCardTitle(listCard, "SAVED CONFIGS", "Select a profile to load or delete it")
-
-    local listHolder = create("Frame", {
-        Position = UDim2.fromOffset(8, 43),
-        Size = UDim2.new(1, -16, 1, -49),
-        BackgroundTransparency = 1
-    }, listCard)
-    local listLayout = create("UIListLayout", {
-        Padding = UDim.new(0, 4),
-        SortOrder = Enum.SortOrder.LayoutOrder
-    }, listHolder)
-
-    local function setStatus(message, success)
-        status.Text = message
-        status.TextColor3 = success and colors.text or colors.muted
-    end
-
-    local function refreshList()
-        for _, child in ipairs(listHolder:GetChildren()) do
-            if child ~= listLayout then child:Destroy() end
-        end
-        local names, err = listConfigs()
-        if not names then
-            listCard.Size = UDim2.new(1, -2, 0, 76)
-            setStatus(err, false)
-            return
-        end
-        if #names == 0 then
-            listCard.Size = UDim2.new(1, -2, 0, 76)
-            local empty = create("TextLabel", {
-                Size = UDim2.new(1, 0, 0, 22),
-                BackgroundTransparency = 1,
-                Text = "No saved configs yet.",
-                TextColor3 = colors.muted,
-                TextSize = 10,
-                Font = Enum.Font.Gotham,
-                TextXAlignment = Enum.TextXAlignment.Left
-            }, listHolder)
-            return
-        end
-
-        listCard.Size = UDim2.new(1, -2, 0, 43 + (#names * 33) + 10)
-        for _, configName in ipairs(names) do
-            local row = create("Frame", {
-                Size = UDim2.new(1, 0, 0, 29),
-                BackgroundColor3 = configName == selectedConfigName and colors.topSelected or colors.selected,
-                BorderSizePixel = 0
-            }, listHolder)
-            corner(row, 3)
-
-            local selectButton = create("TextButton", {
-                Position = UDim2.fromOffset(5, 0),
-                Size = UDim2.new(1, -145, 1, 0),
-                BackgroundTransparency = 1,
-                Text = configName,
-                TextColor3 = colors.text,
-                TextSize = 11,
-                Font = Enum.Font.Gotham,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                AutoButtonColor = false
-            }, row)
-            selectButton.Activated:Connect(function()
-                selectedConfigName = configName
-                nameBox.Text = configName
-                refreshList()
-            end)
-
-            local loadButton = create("TextButton", {
-                Position = UDim2.new(1, -135, 0, 3),
-                Size = UDim2.fromOffset(62, 23),
-                BackgroundColor3 = colors.topSelected,
-                BorderSizePixel = 0,
-                Text = "LOAD",
-                TextColor3 = colors.text,
-                TextSize = 9,
-                Font = Enum.Font.GothamBold,
-                AutoButtonColor = false
-            }, row)
-            corner(loadButton, 2)
-            loadButton.Activated:Connect(function()
-                local ok, message = loadConfig(configName)
-                setStatus(message, ok)
-                if ok then
-                    nameBox.Text = configName
-                end
-                refreshList()
-            end)
-
-            local deleteButton = create("TextButton", {
-                Position = UDim2.new(1, -67, 0, 3),
-                Size = UDim2.fromOffset(62, 23),
-                BackgroundColor3 = colors.panel,
-                BorderSizePixel = 0,
-                Text = "DELETE",
-                TextColor3 = colors.text,
-                TextSize = 9,
-                Font = Enum.Font.GothamBold,
-                AutoButtonColor = false
-            }, row)
-            corner(deleteButton, 2)
-            deleteButton.Activated:Connect(function()
-                local ok, message = deleteConfig(configName)
-                setStatus(message, ok)
-                refreshList()
-            end)
-        end
-    end
-
-    saveButton.Activated:Connect(function()
-        local ok, message = saveConfig(nameBox.Text)
-        setStatus(message, ok)
-        if ok then
-            nameBox.Text = selectedConfigName
-            refreshList()
-        end
-    end)
-
-    refreshList()
-end
-
 --==================================================
 -- TAB RENDER
 --==================================================
 
-render = function()
+local function render()
     clearBody()
     Status = nil
 
@@ -2184,8 +1791,8 @@ render = function()
         addCharacterTab()
     elseif activeTab == "Settings" then
         addPlaceholder("Settings will be added here.")
-    elseif activeTab == "Config" then
-        addConfigTab()
+    else
+        addPlaceholder("Config options will be added here.")
     end
 end
 
@@ -2564,10 +2171,6 @@ gui.Destroying:Connect(function()
 end)
 
 refreshTabs()
-local configFoldersReady, configFolderError = ensureConfigFolders()
-if not configFoldersReady then
-    warn("[7sins Config] " .. tostring(configFolderError))
-end
 render()
 
 print("[7sins] Compact LUMA UI + Auto Cook, Auto Roll Speed, Present Collector, and Frost Fairy Auto Collect loaded.")
