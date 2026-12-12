@@ -9,7 +9,7 @@ end
 -- 2. Environmental Verification Filter
 if game.GameId ~= TARGET_GAME_ID then
     game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "7sins Hub Error",
+        Title = "7sins Hub",
         Text = "We do not support this game. Please join the correct game to use 7sins Hub.",
         Duration = 5
     })
